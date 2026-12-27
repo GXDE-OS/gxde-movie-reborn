@@ -883,7 +883,14 @@ bool MainWindow::event(QEvent *ev)
 {
     if (ev->type() == QEvent::WindowStateChange) {
         auto wse = dynamic_cast<QWindowStateChangeEvent*>(ev);
-        _lastWindowState = wse->oldState();
+        if (_restoreMaximizedFullscreenState && (windowState() & Qt::WindowFullScreen)) {
+            // fullscreen was re-entered after leaving mini mode, while the
+            // pre-fullscreen state was maximized
+            _lastWindowState = Qt::WindowMaximized;
+            _restoreMaximizedFullscreenState = false;
+        } else {
+            _lastWindowState = wse->oldState();
+        }
         qDebug() << "------------ _lastWindowState" << _lastWindowState
             << "current " << windowState();
         //NOTE: windowStateChanged won't be emitted if by draggint to restore. so we need to
@@ -1598,7 +1605,10 @@ void MainWindow::requestAction(ActionFactory::ActionKind kd, bool fromUI,
 
         case ActionFactory::ActionKind::QuitFullscreen: {
             if (isFullScreen()) {
-                if (_lastWindowState == Qt::WindowMaximized) {
+                // Mini mode always needs a normal window: when fullscreen was
+                // entered from a maximized window, restoring the maximized
+                // state here would leave the mini window at maximized size.
+                if (!_miniMode && _lastWindowState == Qt::WindowMaximized) {
                     showMaximized();
                 } else {
                     showNormal();
@@ -2720,6 +2730,9 @@ void MainWindow::toggleUIMode()
 
         if (isFullScreen()) {
             _stateBeforeMiniMode |= SBEM_Fullscreen;
+            if (_lastWindowState == Qt::WindowMaximized) {
+                _stateBeforeMiniMode |= SBEM_FullscreenFromMaximized;
+            }
             requestAction(ActionFactory::QuitFullscreen);
         } else if (isMaximized()) {
             _stateBeforeMiniMode |= SBEM_Maximized;
@@ -2759,6 +2772,8 @@ void MainWindow::toggleUIMode()
         if (_stateBeforeMiniMode & SBEM_Maximized) {
             showMaximized();
         } else if (_stateBeforeMiniMode & SBEM_Fullscreen) {
+            _restoreMaximizedFullscreenState =
+                (_stateBeforeMiniMode & SBEM_FullscreenFromMaximized) != 0;
             requestAction(ActionFactory::ToggleFullscreen);
         } else {
             if (_engine->state() == PlayerEngine::Idle && windowState() == Qt::WindowNoState) {

@@ -213,9 +213,11 @@ private:
         SBEM_Fullscreen = 0x02,
         SBEM_PlaylistOpened = 0x04,
         SBEM_Maximized = 0x08,
+        SBEM_FullscreenFromMaximized = 0x10,
     }; 
     int _stateBeforeMiniMode {0};
     Qt::WindowStates _lastWindowState {Qt::WindowNoState};
+    bool _restoreMaximizedFullscreenState {false};
 
     uint32_t _lastCookie {0};
     uint32_t _powerCookie {0};
