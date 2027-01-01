@@ -450,12 +450,16 @@ class VolumeSlider: public DArrowRectangle {
     Q_OBJECT
 public:
     VolumeSlider(PlayerEngine* eng, MainWindow* mw, QWidget *parent = nullptr)
-        :DArrowRectangle(DArrowRectangle::ArrowBottom, popupFloatMode(), parent),
+        :DArrowRectangle(DArrowRectangle::ArrowBottom, DArrowRectangle::FloatWindow, parent),
          _engine(eng), _mw(mw) {
         setFixedSize(QSize(24, 105));
-        if (!useEmbeddedPopups()) {
-            setWindowFlags(Qt::Tool);
-        }
+        // The volume slider must be a separate top-level window (like on X11)
+        // so that it stays above the toolbox/titlebar and receives mouse enter
+        // events when the pointer moves from the volume button onto the bar.
+        // Embedding it as a child widget (FloatWidget) on Wayland made the
+        // toolbox (raised on every mouse move) cover it, so the popup vanished
+        // as soon as the pointer left the volume button.
+        setWindowFlags(Qt::Tool);
 
         setShadowBlurRadius(4);
         setRadius(4);
@@ -696,8 +700,11 @@ void ToolboxProxy::setup()
     signalMapper->setMapping(_volBtn, "vol");
     _right->addWidget(_volBtn);
 
-    QWidget *popupParent = useEmbeddedPopups() ? _mainWindow : nullptr;
-    _volSlider = new VolumeSlider(_engine, _mainWindow, popupParent);
+    // The volume slider is always a separate top-level window (Qt::Tool),
+    // matching the X11 behaviour; do NOT embed it in the main window on
+    // Wayland, otherwise the raised toolbox covers it and it disappears as
+    // soon as the pointer leaves the volume button.
+    _volSlider = new VolumeSlider(_engine, _mainWindow, nullptr);
     // Hide on default to avoid volume bar showing up when initializing.
     // Don't worry, they will show up when user hover the volume button.
     _volSlider->hide();
