@@ -154,3 +154,30 @@ dmr--VolumeButton#VolMute {
     );
 }
 
+
+#VolumeBar {
+    background: transparent;
+}
+
+#VolumeBar::groove:horizontal {
+    height: 4px;
+    background: rgba(0, 0, 0, 0.18);
+    border-radius: 2px;
+}
+
+#VolumeBar::sub-page:horizontal {
+    background: #2ca7f8;
+    border-radius: 2px;
+}
+
+#VolumeBar::add-page:horizontal {
+    background: rgba(0, 0, 0, 0.18);
+    border-radius: 2px;
+}
+
+#VolumeBar::handle:horizontal {
+    width: 10px;
+    margin: -4px 0;
+    border-radius: 5px;
+    background: #2ca7f8;
+}

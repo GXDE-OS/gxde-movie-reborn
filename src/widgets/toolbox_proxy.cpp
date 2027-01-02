@@ -446,126 +446,6 @@ private:
     QLabel *_time;
 };
 
-class VolumeSlider: public DArrowRectangle {
-    Q_OBJECT
-public:
-    VolumeSlider(PlayerEngine* eng, MainWindow* mw, QWidget *parent = nullptr)
-        :DArrowRectangle(DArrowRectangle::ArrowBottom, DArrowRectangle::FloatWindow, parent),
-         _engine(eng), _mw(mw) {
-        setFixedSize(QSize(24, 105));
-        // The volume slider must be a separate top-level window (like on X11)
-        // so that it stays above the toolbox/titlebar and receives mouse enter
-        // events when the pointer moves from the volume button onto the bar.
-        // Embedding it as a child widget (FloatWidget) on Wayland made the
-        // toolbox (raised on every mouse move) cover it, so the popup vanished
-        // as soon as the pointer left the volume button.
-        setWindowFlags(Qt::Tool);
-
-        setShadowBlurRadius(4);
-        setRadius(4);
-        setShadowYOffset(3);
-        setShadowXOffset(0);
-        setArrowWidth(8);
-        setArrowHeight(6);
-
-        connect(DThemeManager::instance(), &DThemeManager::themeChanged, 
-                this, &VolumeSlider::updateBg);
-
-        updateBg();
-        
-        auto *l = new QVBoxLayout;
-        l->setContentsMargins(0, 4, 0, 10);
-        setLayout(l);
-
-        _slider = new QSlider(this);
-        _slider->installEventFilter(this);
-        _slider->show();
-        _slider->setRange(0, 100);
-        _slider->setOrientation(Qt::Vertical);
-
-        _slider->setValue(_engine->volume());
-        l->addWidget(_slider);
-
-        connect(_slider, &QSlider::valueChanged, [=]() {
-            _mw->requestAction(ActionFactory::ChangeVolume, false, QList<QVariant>() << _slider->value());
-        });
-
-        _autoHideTimer.setSingleShot(true);
-        connect(&_autoHideTimer, &QTimer::timeout, this, &VolumeSlider::hide);
-
-        connect(_engine, &PlayerEngine::volumeChanged, [=]() {
-            _slider->setValue(_engine->volume());
-        });
-    }
-
-    void showAtGlobal(const QPoint &globalPos)
-    {
-        const QPoint pos = isWindow() || !parentWidget()
-            ? globalPos : parentWidget()->mapFromGlobal(globalPos);
-        DArrowRectangle::show(pos.x(), pos.y());
-        raise();
-    }
-
-
-    ~VolumeSlider() {
-        disconnect(DThemeManager::instance(), &DThemeManager::themeChanged, 
-                this, &VolumeSlider::updateBg);
-    }
-
-    void stopTimer() {
-        _autoHideTimer.stop();
-    }
-
-public slots:
-    void delayedHide() {
-        _autoHideTimer.start(500);
-    }
-
-protected:
-    void enterEvent(QEvent* e) {
-        _autoHideTimer.stop();
-    }
-
-    void showEvent(QShowEvent* se) {
-        _autoHideTimer.stop();
-    }
-
-    void leaveEvent(QEvent* e) {
-        _autoHideTimer.start(500);
-    }
-        
-private slots:
-    void updateBg() {
-        if (qApp->theme() == "dark") {
-            setBackgroundColor(QColor(49, 49, 49, 255 * 9 / 10));
-        } else {
-            setBackgroundColor(QColor(255, 255, 255, 255 * 9 / 10));
-        }
-    }
-
-    bool eventFilter(QObject *obj, QEvent *e) {
-    if (e->type() == QEvent::Wheel) {
-        QWheelEvent *we = static_cast<QWheelEvent*>(e);
-        qDebug() << we->angleDelta() << we->modifiers() << we->buttons();
-        if (we->buttons() == Qt::NoButton && we->modifiers() == Qt::NoModifier) {
-            if (_slider->value() == _slider->maximum() && we->angleDelta().y() > 0) {
-                //keep increasing volume
-                _mw->requestAction(ActionFactory::VolumeUp);
-            }
-        }
-        return false;
-    } else {
-        return QObject::eventFilter(obj, e);
-    }
-}
-
-private:
-    PlayerEngine *_engine;
-    QSlider *_slider;
-    MainWindow *_mw;
-    QTimer _autoHideTimer;
-};
-
 ToolboxProxy::ToolboxProxy(QWidget *mainWindow, PlayerEngine *proxy)
     :QFrame(mainWindow),
     _mainWindow(static_cast<MainWindow*>(mainWindow)),
@@ -694,29 +574,37 @@ void ToolboxProxy::setup()
 
     _subBtn->hide();
 
+    // The volume bar is a horizontal slider embedded in the bottom tool area.
+    // This avoids a separate popup window entirely: on Wayland a top-level
+    // window cannot be positioned reliably (the compositor places it), while
+    // an embedded popup was covered by the toolbox when it was raised.
+    _volBar = new QSlider(Qt::Horizontal);
+    _volBar->setObjectName("VolumeBar");
+    _volBar->setRange(0, 100);
+    _volBar->setValue(_engine->volume());
+    _volBar->setFixedWidth(60);
+    _volBar->setFixedHeight(24);
+    _volBar->setFocusPolicy(Qt::NoFocus);
+    _volBar->setToolTip(tr("Volume"));
+
+    connect(_volBar, &QSlider::valueChanged, this, [=](int value) {
+        _mainWindow->requestAction(ActionFactory::ChangeVolume, false,
+                                   QList<QVariant>() << value);
+    });
+    connect(_engine, &PlayerEngine::volumeChanged, this, [=]() {
+        if (_volBar && _volBar->value() != _engine->volume()) {
+            QSignalBlocker blocker(_volBar);
+            _volBar->setValue(_engine->volume());
+        }
+    });
+
     _volBtn = new VolumeButton();
     _volBtn->setFixedSize(48, TOOLBOX_HEIGHT);
     connect(_volBtn, SIGNAL(clicked()), signalMapper, SLOT(map()));
     signalMapper->setMapping(_volBtn, "vol");
     _right->addWidget(_volBtn);
+    _right->addWidget(_volBar, 0, Qt::AlignVCenter);
 
-    // The volume slider is always a separate top-level window (Qt::Tool),
-    // matching the X11 behaviour; do NOT embed it in the main window on
-    // Wayland, otherwise the raised toolbox covers it and it disappears as
-    // soon as the pointer leaves the volume button.
-    _volSlider = new VolumeSlider(_engine, _mainWindow, nullptr);
-    // Hide on default to avoid volume bar showing up when initializing.
-    // Don't worry, they will show up when user hover the volume button.
-    _volSlider->hide();
-    connect(_volBtn, &VolumeButton::entered, [=]() {
-        _volSlider->stopTimer();
-        QPoint pos = _volBtn->parentWidget()->mapToGlobal(_volBtn->pos());
-        pos.ry() = parentWidget()->mapToGlobal(this->pos()).y();
-        _volSlider->showAtGlobal(
-            QPoint(pos.x() + _volSlider->width(),
-                pos.y() - 5 + TOOLBOX_TOP_EXTENT));
-    });
-    connect(_volBtn, &VolumeButton::leaved, _volSlider, &VolumeSlider::delayedHide);
     connect(_volBtn, &VolumeButton::requestVolumeUp, [=]() {
         _mainWindow->requestAction(ActionFactory::ActionKind::VolumeUp);
     });
@@ -811,15 +699,11 @@ void ToolboxProxy::closeAnyPopup()
         _subView->hide();
     }
 
-    if (_volSlider->isVisible()) {
-        _volSlider->stopTimer();
-        _volSlider->hide();
-    }
 }
 
 bool ToolboxProxy::anyPopupShown() const
 {
-    return _previewer->isVisible() || _subView->isVisible() || _volSlider->isVisible();
+    return _previewer->isVisible() || _subView->isVisible();
 }
 
 void ToolboxProxy::updateHoverPreview(const QUrl& url, int secs)
@@ -841,9 +725,6 @@ void ToolboxProxy::progressHoverChanged(int v)
         return;
 
     if (!Settings::get().isSet(Settings::PreviewOnMouseover))
-        return;
-
-    if (_volSlider->isVisible())
         return;
 
     const auto& pif = _engine->playlist().currentInfo();
@@ -1043,6 +924,9 @@ void ToolboxProxy::updateTimeLabel()
     // to keep left and right of the same width. which makes play button centered
     _listBtn->setVisible(width() > 280);
     _timeLabel->setVisible(width() > 350);
+    // Only show the inline volume bar when there is enough room for it.
+    if (_volBar)
+        _volBar->setVisible(width() > 800);
     if (width() > 350) {
         auto right_geom = _right->geometry();
         int left_w = _timeLabel->fontMetrics().horizontalAdvance("99:99:99/99:99:99");
